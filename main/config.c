@@ -1,7 +1,8 @@
 #include "header.h"
 
-portMUX_TYPE xGPSMutex = portMUX_INITIALIZER_UNLOCKED;
-TaskHandle_t xTaskLog  = NULL;
+portMUX_TYPE         xGPSMutex  = portMUX_INITIALIZER_UNLOCKED;
+TaskHandle_t         xTaskLog   = NULL;
+StreamBufferHandle_t xRawStream = NULL;
 
 gps_sample_t gps_sample_g = {0};
 rtk_sample_t rtk_sample_g = {0};
@@ -9,6 +10,7 @@ ack_state_t  ack_state    = {0};
 gps_info_t   gps_info     = {0};
 epoch_t      epoch        = {0};
 alt_cal_t    alt_cal      = {0};
+atomic_uint  raw_dropped  = 0;
 
 // {class, id, payload[len], len}
 const ubx_cmd_t gps_config[] = {

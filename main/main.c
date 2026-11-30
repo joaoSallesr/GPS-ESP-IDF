@@ -215,9 +215,9 @@ static void ubx_handle_message(uint8_t class, uint8_t id, const uint8_t *payload
             rtk_sample_g.meas_quality[i]     = mesQI;
             rtk_sample_g.signal_strength[i]  = cno;
             rtk_sample_g.lli[i]              = lli;
-
-            xTaskNotify(xTaskLog, RTK_BIT, eSetBits);
         }
+
+        xTaskNotify(xTaskLog, RTK_BIT, eSetBits);
 
         return;
     }
@@ -410,6 +410,11 @@ static void task_gps(void *pvParameters) {
     TickType_t last_log = 0;
     while (true) {
         int rx_len = uart_read_bytes(GPS_UART_NUM, rx_buffer, GPS_RX_CHUNK, pdMS_TO_TICKS(20));
+        if (rx_len > 0 && xRawStream) {
+            size_t sent = xStreamBufferSend(xRawStream, rx_buffer, rx_len, 0);
+            if (sent < (size_t)rx_len)
+                atomic_fetch_add(&raw_dropped, rx_len - sent);
+        }
         for (int i = 0; i < rx_len; ++i)
             ubx_parse_message(rx_buffer[i], &gps);
 
@@ -428,31 +433,35 @@ static void task_log(void *pvParameters) {
         xTaskNotifyWait(0, UINT32_MAX, &notified, portMAX_DELAY);
 
 #if GPS_DATA_ACTIVE
-        gps_sample_t s;
+        gps_sample_t gps;
         portENTER_CRITICAL(&xGPSMutex);
-        s = gps_sample_g;
+        gps = gps_sample_g;
         portEXIT_CRITICAL(&xGPSMutex);
 
-        ESP_LOGI("SAMPLE", "fix=%u lat=%.7f lon=%.7f alt=%.2f m vz=%.2f m/s sAcc=%.1f m/s", s.fix, s.latitude / 1e7,
-                 s.longitude / 1e7, s.altitude, s.vel_vertical, s.sAcc * 0.1f);
+        ESP_LOGI("SAMPLE", "fix=%u lat=%.7f lon=%.7f alt=%.2f m vz=%.2f m/s sAcc=%.1f m/s", gps.fix, gps.latitude / 1e7,
+                 gps.longitude / 1e7, gps.altitude, gps.vel_vertical, gps.sAcc * 0.1f);
 #endif
 
 #if RTK_DATA_ACTIVE
-        rtk_sample_t s;
+        rtk_sample_t rtk;
         portENTER_CRITICAL(&xGPSMutex);
-        s = rtk_sample_g;
+        rtk = rtk_sample_g;
         portEXIT_CRITICAL(&xGPSMutex);
 
-        for (int i = 0; i < s.numSV; i++) {
+        for (int i = 0; i < rtk.numSV; i++) {
             ESP_LOGI(TAG_RTK, "Satellite - %d/%d (%u): cp=%.4lf pr=%.4lf m do=%.2f | qi=%d ss=%d lli=%u", i + 1,
-                     s.numSV, s.sv_id[i], s.carrier_phase[i], s.pseudorange_meas[i], s.doppler_meas[i],
-                     s.meas_quality[i], s.signal_strength[i], s.lli[i]);
+                     rtk.numSV, rtk.sv_id[i], rtk.carrier_phase[i], rtk.pseudorange_meas[i], rtk.doppler_meas[i],
+                     rtk.meas_quality[i], rtk.signal_strength[i], rtk.lli[i]);
         }
 #endif
     }
 }
 
 void app_main(void) {
+    xRawStream = xStreamBufferCreate(RAW_STREAM_SIZE, 1);
+    wifi_init();
+
+    xTaskCreatePinnedToCore(task_tcp_server, "TCP", 4096 * 2, NULL, 4, NULL, 0);
     xTaskCreatePinnedToCore(task_log, "LOG", 4096, NULL, 5, &xTaskLog, 1);
     xTaskCreatePinnedToCore(task_gps, "GPS", 4096 * 2, NULL, 5, NULL, 1);
 }

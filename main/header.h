@@ -8,9 +8,14 @@
 
 #include "esp_bit_defs.h"
 #include "esp_err.h"
+#include "esp_event.h"
 #include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
+#include "nvs_flash.h"
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -23,9 +28,13 @@
 #define GPS_BAUDRATE       115200
 #define GPS_RX_CHUNK       128
 #define GPS_BUFF_SIZE      4096
-#define GPS_SAMPLE_RATE_MS 200 // 5 Hz
+#define GPS_SAMPLE_RATE_MS 1000 // 1 Hz
 
 #define RTK_MAX_SV 16
+
+#define RAW_STREAM_SIZE (16 * 1024)
+
+#define RAW_TCP_PORT 5000
 /* ---------------------------- UBX config ---------------------------- */
 #define UBX_SYNC1       0xB5
 #define UBX_SYNC2       0x62
@@ -49,12 +58,13 @@
 #define RTK_BIT BIT(1)
 
 /* ---------------------------- GPS config ---------------------------- */
-#define GPS_DATA_ACTIVE 0
+#define GPS_DATA_ACTIVE 1
 #define RTK_DATA_ACTIVE 1
 
 /* ---------------------------- Handles ---------------------------- */
-extern portMUX_TYPE xGPSMutex;
-extern TaskHandle_t xTaskLog;
+extern portMUX_TYPE         xGPSMutex;
+extern TaskHandle_t         xTaskLog;
+extern StreamBufferHandle_t xRawStream;
 
 /* ---------------------------- Sample structures ---------------------------- */
 typedef struct {
@@ -127,3 +137,7 @@ extern epoch_t         epoch;
 extern alt_cal_t       alt_cal;
 extern const ubx_cmd_t gps_config[];
 extern const size_t    gps_config_len;
+extern atomic_uint     raw_dropped;
+
+void wifi_init(void);
+void task_tcp_server(void *pvParameters);
